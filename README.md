@@ -46,4 +46,5 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/ponte-adb.
 - O adb do agente só é atendido em `127.0.0.1`. A ponte nunca repassa `kill-server`, para o agente não derrubar o adb do
   Android Studio.
 - Quem tem o código controla os aparelhos conectados. Trate o código como uma senha e troque-o com `novo-codigo` se vazar.
-- Dados do servidor (certificado, chave e segredo) ficam em `~/.config/ponte-adb/` (permissão 600).
+- Dados do servidor (certificado, chave e segredo) ficam em `/var/lib/ponte-adb/` quando roda como root, senão em
+  `~/.config/ponte-adb/` (outra pasta: `-dados` ou `PONTE_ADB_DADOS`). Chave e segredo com permissão 600.

@@ -221,7 +221,15 @@ func lista(a []string) string {
 	return strings.Join(a, ", ")
 }
 
+// padraoDados é o mesmo para o serviço (systemd, sem HOME) e para o comando
+// "codigo" rodado no terminal; senão cada um geraria um certificado.
 func padraoDados() string {
+	if d := os.Getenv("PONTE_ADB_DADOS"); d != "" {
+		return d
+	}
+	if os.Geteuid() == 0 {
+		return "/var/lib/ponte-adb"
+	}
 	if d, err := os.UserConfigDir(); err == nil {
 		return filepath.Join(d, "ponte-adb")
 	}
