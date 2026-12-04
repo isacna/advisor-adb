@@ -1,0 +1,49 @@
+# Ponte ADB
+
+Leva os emuladores e celulares do computador com o Android Studio até o servidor onde roda o agente de IA
+(Claude Code com o MCP `replicant`). Com ela, o agente lê o logcat, tira prints, toca na tela, instala e abre o app.
+
+São dois executáveis, um em cada ponta, sem SSH e sem configuração de rede:
+
+| Ponta | Arquivo | O que faz |
+|---|---|---|
+| PC com Android Studio | `ponte-adb.exe` | acha o adb do Android Studio, conecta ao servidor e se reconecta sozinho |
+| Servidor do agente | `ponte-adb-servidor` | gera o código de conexão e entrega os aparelhos ao agente em `127.0.0.1:5038` |
+
+## Uso no PC (quem desenvolve)
+
+1. Abra o emulador no Android Studio (Device Manager), ou ligue o celular no USB com a depuração USB ativa.
+2. Dê dois cliques no `ponte-adb.exe`.
+3. Na primeira vez, cole o código de conexão (começa com `PONTE-`) e aperte Enter. Ele fica salvo.
+4. Deixe a janela aberta. Ela mostra `CONECTADO` e a lista de aparelhos. Para parar, feche a janela.
+
+Para trocar o código: `ponte-adb.exe --novo-codigo`. Se o servidor recusar o código, o programa pede outro sozinho.
+
+## Uso no servidor
+
+```bash
+go build -trimpath -ldflags="-s -w" -o /usr/local/bin/ponte-adb-servidor ./cmd/ponte-adb-servidor
+cp deploy/ponte-adb-servidor.service /etc/systemd/system/
+systemctl enable --now ponte-adb-servidor
+ponte-adb-servidor codigo         # mostra o código para entregar a quem usa o PC
+ponte-adb-servidor novo-codigo    # troca o segredo; o código antigo para de valer
+```
+
+O MCP `replicant` precisa de `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038` no ambiente (já está em `~/.claude.json`).
+
+## Gerar o .exe
+
+```bash
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/ponte-adb.exe ./cmd/ponte-adb
+```
+
+## Como funciona e segurança
+
+- O PC abre a conexão (TLS 1.3) até o servidor na porta 7070. Por isso o PC não precisa abrir porta nenhuma.
+- O código de conexão traz o endereço, um segredo de 192 bits e a impressão digital do certificado do servidor.
+  O PC só aceita aquele servidor, e o servidor só aceita quem tem o segredo.
+- Um PC por vez: se outro se conectar com o mesmo código, ele assume o lugar do anterior.
+- O adb do agente só é atendido em `127.0.0.1`. A ponte nunca repassa `kill-server`, para o agente não derrubar o adb do
+  Android Studio.
+- Quem tem o código controla os aparelhos conectados. Trate o código como uma senha e troque-o com `novo-codigo` se vazar.
+- Dados do servidor (certificado, chave e segredo) ficam em `~/.config/ponte-adb/` (permissão 600).

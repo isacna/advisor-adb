@@ -1,0 +1,13 @@
+[Unit]
+Description=Ponte ADB (aparelhos do PC com Android Studio para o agente de IA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=ANDROID_HOME=/opt/android-sdk
+ExecStart=/usr/local/bin/ponte-adb-servidor -escuta :7070 -adb-local 127.0.0.1:5038
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
