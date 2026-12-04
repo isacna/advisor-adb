@@ -1,0 +1,114 @@
+# Instalação (para pessoas)
+
+São duas partes. Quem desenvolve no Android Studio só precisa da **Parte 1**. A **Parte 2** é feita uma vez, por
+quem administra o servidor onde roda o agente de IA (Claude Code).
+
+## Parte 1 — no computador com o Android Studio (Windows)
+
+Você precisa de:
+- Android Studio instalado, com o "Android SDK Platform-Tools" (já vem por padrão).
+- O **código de conexão**, que começa com `PONTE-`. Peça a quem administra o servidor.
+- Estar na rede da empresa ou na VPN.
+
+Passo a passo:
+
+1. Baixe o `ponte-adb.exe` na página de releases do repositório (o arquivo mais recente).
+2. Salve num lugar fixo, por exemplo `Documentos\ponte-adb.exe`.
+3. Abra um emulador no Android Studio (**Device Manager → ▶**) ou ligue o celular no USB com a
+   **depuração USB** ativada (Opções do desenvolvedor).
+4. Dê dois cliques no `ponte-adb.exe`.
+   - Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**.
+     O aviso aparece porque o arquivo não é assinado.
+5. Na primeira vez, cole o código de conexão e aperte **Enter**. Ele fica salvo para as próximas vezes.
+6. Pronto quando aparecer:
+
+   ```
+   CONECTADO ao servidor <ip-do-servidor>:7070.
+   Aparelhos: emulator-5554
+   ```
+
+7. **Deixe a janela aberta** enquanto quiser que o agente use o aparelho. Para desligar, feche a janela.
+
+### Se algo der errado
+
+| Mensagem na janela | O que fazer |
+|---|---|
+| `não encontrei o adb` | Android Studio → Settings → Languages & Frameworks → Android SDK → SDK Tools → marque **Android SDK Platform-Tools** → Apply. |
+| `servidor não respondeu: confira a rede/VPN` | Confira a VPN. No PowerShell, `Test-NetConnection <ip-do-servidor> -Port 7070` deve dar `TcpTestSucceeded : True`. Se der `False`, avise quem administra o servidor (firewall). |
+| `servidor desligado ou porta bloqueada` | O serviço do servidor está parado. Avise quem administra o servidor. |
+| `O servidor recusou: código de conexão errado ou antigo` | O código mudou. Peça o novo e cole quando o programa pedir. |
+| `o servidor não confere com o código` | O servidor foi reinstalado. Peça um código novo e rode `ponte-adb.exe --novo-codigo`. |
+| `Nenhum aparelho` | Abra um emulador ou ligue o celular no USB. |
+| `(aceite a depuração na tela do celular)` | Desbloqueie o celular e toque em **Permitir** no aviso de depuração USB. |
+
+Para trocar o código a qualquer momento: abra o PowerShell na pasta do arquivo e rode `.\ponte-adb.exe --novo-codigo`.
+
+> O código de conexão funciona como uma senha: quem tem o código controla os aparelhos ligados na sua ponte.
+> Não mande em grupo nem cole em chamado público.
+
+## Parte 2 — no servidor do agente (Linux, uma vez)
+
+Pré-requisitos: Android SDK Platform-Tools (os exemplos usam `/opt/android-sdk`; ajuste ao seu `ANDROID_HOME`), Claude Code, Node (para o MCP `replicant`).
+
+1. **Instalar o executável.** Baixe `ponte-adb-servidor` da release, ou compile com Go 1.25+:
+
+   ```bash
+   go build -trimpath -ldflags="-s -w" -o /usr/local/bin/ponte-adb-servidor ./cmd/ponte-adb-servidor
+   ```
+
+2. **Ligar o serviço** (sobe sozinho quando a máquina reinicia):
+
+   ```bash
+   cp deploy/ponte-adb-servidor.service /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now ponte-adb-servidor
+   ```
+
+   Os dados (certificado, chave e segredo) ficam em `/var/lib/ponte-adb/`. Faça backup dessa pasta: sem ela, todo
+   mundo precisa de um código novo.
+
+3. **Liberar a porta 7070 no firewall**, só para a origem dos PCs (a rede deles, ou o gateway/NAT por onde chegam):
+
+   ```bash
+   ufw allow from <origem-dos-pcs> to any port 7070 proto tcp comment 'ponte-adb'
+   ```
+
+   Para descobrir a origem certa: `tcpdump -ni eth0 'tcp dst port 7070'` enquanto o PC tenta conectar.
+
+4. **Configurar o MCP do agente** para usar a ponte. O `replicant` precisa falar com o adb na porta `5038`:
+
+   ```bash
+   claude mcp add replicant --scope user \
+     -e ADB_SERVER_SOCKET=tcp:127.0.0.1:5038 \
+     -e ANDROID_HOME=/opt/android-sdk \
+     -- npx -y replicant-mcp@1.6.7
+   ```
+
+   Com `--scope user`, vale para todas as sessões do Claude Code desse usuário do servidor.
+
+5. **Gerar o código** e entregar a quem usa o PC (por canal privado):
+
+   ```bash
+   ponte-adb-servidor codigo
+   ```
+
+### Operação
+
+| Tarefa | Comando |
+|---|---|
+| Ver se está no ar | `systemctl status ponte-adb-servidor` |
+| Ver quem está conectado | `journalctl -u ponte-adb-servidor -n 20` |
+| Mostrar o código atual | `ponte-adb-servidor codigo` |
+| Trocar o código (o antigo para de valer) | `ponte-adb-servidor novo-codigo && systemctl restart ponte-adb-servidor` |
+| Testar pela linha de comando | `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038 /opt/android-sdk/platform-tools/adb devices -l` |
+
+Um PC por vez: se outro PC se conectar com o mesmo código, ele assume o lugar do anterior.
+
+### Gerar uma release nova
+
+```bash
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/ponte-adb.exe ./cmd/ponte-adb
+go build -trimpath -ldflags="-s -w" -o dist/ponte-adb-servidor ./cmd/ponte-adb-servidor
+(cd dist && sha256sum ponte-adb.exe ponte-adb-servidor > SHA256SUMS.txt)
+gh release create vX.Y.Z dist/ponte-adb.exe dist/ponte-adb-servidor dist/SHA256SUMS.txt
+```

@@ -3,6 +3,9 @@
 Leva os emuladores e celulares do computador com o Android Studio até o servidor onde roda o agente de IA
 (Claude Code com o MCP `replicant`). Com ela, o agente lê o logcat, tira prints, toca na tela, instala e abre o app.
 
+- **Instalar (pessoas):** [docs/instalacao.md](docs/instalacao.md)
+- **Usar o aparelho (agentes de IA):** [docs/runbook-agente.md](docs/runbook-agente.md)
+
 São dois executáveis, um em cada ponta, sem SSH e sem configuração de rede:
 
 | Ponta | Arquivo | O que faz |
