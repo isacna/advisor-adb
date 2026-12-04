@@ -106,7 +106,7 @@ func main() {
 	}
 
 	log.Printf("ponte pronta: PCs em %s, adb do agente em %s", *escuta, *local)
-	log.Printf("código de conexão (cole no ponte-adb.exe):\n\n    %s\n", codigo)
+	log.Printf("para ver o código de conexão: ponte-adb-servidor codigo")
 
 	go aceitarPCs(ln, token, versaoLocal, e)
 	aceitarAgente(lnLocal, e)
