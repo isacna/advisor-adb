@@ -63,6 +63,7 @@ emulador. O agente não consegue rodar nenhum outro programa no seu computador.
 | `o servidor não confere com o código` | O servidor foi reinstalado. Peça um código novo e rode `ponte-adb.exe --novo-codigo`. |
 | `Nenhum aparelho` | Abra um emulador ou ligue o celular no USB. |
 | `(aceite a depuração na tela do celular)` | Desbloqueie o celular e toque em **Permitir** no aviso de depuração USB. |
+| Emulador abre com a **tela preta** e não sai disso | O snapshot do Quick Boot estragou. Feche o emulador e, no Android Studio, Device Manager → ⋮ → **Cold Boot Now**. |
 | `o agente pediu para mexer no emulador, mas isso não está liberado` | Só libere se quiser: `ponte-adb.exe --permitir-emulador`. |
 
 Para trocar o código a qualquer momento: abra o PowerShell na pasta do arquivo e rode `.\ponte-adb.exe --novo-codigo`.
@@ -149,7 +150,7 @@ Claude Code, Node 18+ (para o MCP `replicant`).
 | Ver quem está conectado | `journalctl -u ponte-adb-servidor -n 20` |
 | Mostrar o código atual | `sudo ponte-adb-servidor codigo` |
 | Trocar o código (vale na hora e desconecta quem usava o antigo) | `sudo ponte-adb-servidor novo-codigo` |
-| Emuladores do PC (se a pessoa liberou) | `ponte-adb-servidor emulador listar` / `ligar <avd>` / `desligar <serial>` |
+| Emuladores do PC (se a pessoa liberou) | `ponte-adb-servidor emulador listar` / `ligar <avd> [frio]` / `desligar <serial>` |
 | Testar pela linha de comando | `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038 /opt/android-sdk/platform-tools/adb devices -l` |
 
 Um PC por vez: se outro PC se conectar com o mesmo código, ele assume o lugar do anterior.

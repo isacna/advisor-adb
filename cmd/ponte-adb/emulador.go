@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"ponte-adb/internal/ponte"
 )
 
 // Só estas ações existem. O nome do AVD tem que estar na lista do próprio
@@ -24,7 +26,7 @@ var (
 // emulador atende "listar", "ligar:<avd>" e "desligar:<serial>".
 func emulador(adb, acao string, permitido bool) (bool, string) {
 	if !permitido {
-		fmt.Printf("%s  o agente pediu para mexer no emulador (%s), mas isso não está liberado.\n", hora(), acao)
+		fmt.Printf("%s  o agente pediu para mexer no emulador (%s), mas isso não está liberado.\n", hora(), ponte.Limpar(acao, 80))
 		return false, semPermissao
 	}
 	emu, err := acharEmulador(adb)
@@ -36,7 +38,11 @@ func emulador(adb, acao string, permitido bool) (bool, string) {
 	case "listar":
 		return listarEmuladores(adb, emu)
 	case "ligar":
-		return ligarEmulador(adb, emu, arg)
+		nome, modo, _ := strings.Cut(arg, ":")
+		if modo != "" && modo != "frio" {
+			return false, "modo desconhecido; use ligar <avd> ou ligar <avd> frio"
+		}
+		return ligarEmulador(adb, emu, nome, modo == "frio")
 	case "desligar":
 		return desligarEmulador(adb, arg)
 	}
@@ -64,7 +70,9 @@ func listarEmuladores(adb, emu string) (bool, string) {
 	return true, b.String()
 }
 
-func ligarEmulador(adb, emu, nome string) (bool, string) {
+// ligarEmulador abre o AVD. "frio" ignora o snapshot do Quick Boot: é o que
+// resolve um emulador que abre com a tela preta e fica "offline" no adb.
+func ligarEmulador(adb, emu, nome string, frio bool) (bool, string) {
 	if !nomeAVD.MatchString(nome) || !slices.Contains(listarAVDs(emu), nome) {
 		return false, fmt.Sprintf("não existe aparelho virtual chamado %q; veja os nomes com: emulador listar", nome)
 	}
@@ -73,14 +81,21 @@ func ligarEmulador(adb, emu, nome string) (bool, string) {
 			return true, fmt.Sprintf("%s já está ligado como %s", nome, s)
 		}
 	}
-	cmd := exec.Command(emu, "-avd", nome)
+	args := []string{"-avd", nome}
+	if frio {
+		args = append(args, "-no-snapshot-load")
+	}
+	cmd := exec.Command(emu, args...)
 	desanexar(cmd)
 	if err := cmd.Start(); err != nil {
 		return false, "não foi possível abrir o emulador: " + err.Error()
 	}
 	_ = cmd.Process.Release()
 	fmt.Printf("%s  o agente ligou o emulador %s.\n", hora(), nome)
-	return true, fmt.Sprintf("ligando %s. Espere o aparelho aparecer na lista do adb (pode levar 1 minuto).", nome)
+	if frio {
+		return true, fmt.Sprintf("ligando %s do zero (sem Quick Boot). Pode levar 2 minutos até aparecer como device no adb.", nome)
+	}
+	return true, fmt.Sprintf("ligando %s. Espere o aparelho aparecer na lista do adb (pode levar 1 minuto). Se ficar offline por mais de 2 minutos, desligue e ligue com: emulador ligar %s frio", nome, nome)
 }
 
 func desligarEmulador(adb, serial string) (bool, string) {

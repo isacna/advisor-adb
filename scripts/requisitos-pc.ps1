@@ -33,6 +33,9 @@ function Anotar($item, $estado, $detalhe) {
     Write-Host ("[{0,-5}] {1}: {2}" -f $estado, $item, $detalhe) -ForegroundColor $cor
 }
 
+# Marca como resolvido o último item anotado, depois de uma instalação que deu certo.
+function Resolvido { $resultado[$resultado.Count - 1].Estado = "OK"; Write-Host "   Resolvido." -ForegroundColor Green }
+
 function Confirmar($pergunta) {
     if ($Sim) { return $true }
     if ([Console]::IsInputRedirected) { return $false }  # sem ninguém para responder: não instala
@@ -142,6 +145,7 @@ if (Test-Path $exe) {
             if (-not $linha) { throw "SHA256SUMS.txt da release não tem o ponte-adb.exe" }
             Baixar-Verificado "$base/ponte-adb.exe" $exe (($linha -split '\s+')[0])
             Write-Host "   Baixado e conferido: $exe"
+            Resolvido
         } catch { Write-Host "   Não deu certo: $_" }
     }
 }
@@ -195,6 +199,7 @@ if ($Dev) {
                 }
                 $env:Path += ";$bin"
                 Write-Host "   Instalado: $(& "$bin\go.exe" version). Abra um PowerShell novo para usar."
+                if ((& "$bin\go.exe" version) -match 'go(\d+\.\d+)' -and [version]$Matches[1] -ge $GoMinimo) { Resolvido }
             } catch { Write-Host "   Não deu certo: $_" }
         }
     }

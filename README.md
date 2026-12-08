@@ -51,7 +51,7 @@ sudo ./scripts/requisitos-servidor.sh      # instala executável, usuário, serv
 sudo ponte-adb-servidor codigo             # mostra o código para entregar a quem usa o PC
 sudo ponte-adb-servidor novo-codigo        # troca o segredo e desconecta quem usava o antigo
 ponte-adb-servidor emulador listar         # aparelhos virtuais do PC (se a pessoa liberou)
-ponte-adb-servidor emulador ligar <avd>
+ponte-adb-servidor emulador ligar <avd> [frio]   # frio: sem Quick Boot, para emulador com tela preta
 ponte-adb-servidor emulador desligar <serial>
 ```
 

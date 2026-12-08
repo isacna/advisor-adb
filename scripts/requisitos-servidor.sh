@@ -174,16 +174,20 @@ if [ "$DEV" = 1 ]; then
 	fi
 fi
 
-# 5. Executável da ponte
-if [ -x "$BIN" ]; then
-	ok "ponte-adb-servidor" "$BIN ($("$BIN" versao 2>/dev/null || echo 'versão antiga, sem o comando versao'))"
-	if ! "$BIN" versao >/dev/null 2>&1; then
-		aviso "ponte-adb-servidor" "é anterior ao serviço sem root; atualize antes de trocar a unit"
-	fi
+# 5. Executável da ponte. Versões até a v0.1.x não têm o comando "versao" (e o
+# tratariam como "iniciar a ponte"), então a versão é reconhecida pela ajuda.
+binario_novo() { [ -x "$BIN" ] && "$BIN" -h 2>&1 | grep -q 'emulador'; }
+if binario_novo; then
+	ok "ponte-adb-servidor" "$BIN ($("$BIN" versao))"
 else
-	falta "ponte-adb-servidor" "não está em $BIN"
+	if [ -x "$BIN" ]; then
+		falta "ponte-adb-servidor" "versão antiga em $BIN (roda como root e não troca o código na hora)"
+	else
+		falta "ponte-adb-servidor" "não está em $BIN"
+	fi
 	if command -v go >/dev/null && [ -f "$RAIZ/go.mod" ] && confirmar "Compilar a partir de $RAIZ?"; then
-		(cd "$RAIZ" && go build -trimpath -ldflags="-s -w" -o "$BIN" ./cmd/ponte-adb-servidor) && resolvido "ponte-adb-servidor"
+		(cd "$RAIZ" && go build -trimpath -ldflags="-s -w" -o "$TEMP/bin" ./cmd/ponte-adb-servidor) &&
+			install -m 0755 "$TEMP/bin" "$BIN" && resolvido "ponte-adb-servidor"
 	elif confirmar "Baixar da última release do GitHub (com SHA-256 conferido)?"; then
 		baixar_release ponte-adb-servidor "$BIN" && resolvido "ponte-adb-servidor"
 	fi
@@ -222,7 +226,9 @@ if [ -f "$UNIT" ] && cmp -s "$UNIT" "$UNIT_AJUSTADA"; then
 	ok "serviço (unit)" "$UNIT atualizada"
 else
 	falta "serviço (unit)" "$([ -f "$UNIT" ] && echo 'diferente da versão do repositório' || echo 'não instalada')"
-	if [ -s "$UNIT_AJUSTADA" ] && confirmar "Instalar a unit em $UNIT?"; then
+	if ! binario_novo; then
+		echo "        atualize o ponte-adb-servidor primeiro: a unit nova não funciona com o executável antigo"
+	elif [ -s "$UNIT_AJUSTADA" ] && confirmar "Instalar a unit em $UNIT?"; then
 		install -m 0644 "$UNIT_AJUSTADA" "$UNIT" && systemctl daemon-reload && resolvido "serviço (unit)"
 	fi
 fi

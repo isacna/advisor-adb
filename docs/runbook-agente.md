@@ -38,6 +38,7 @@ Só funciona se a pessoa liberou no PC (`ponte-adb.exe --permitir-emulador`). Pe
 | Ver aparelhos virtuais e os ligados | `ponte-adb-servidor emulador listar` |
 | Ligar | `ponte-adb-servidor emulador ligar <nome-do-avd>` e depois `adb-device` com `operation: "wait"` |
 | Desligar | `ponte-adb-servidor emulador desligar emulator-5554` |
+| Tela preta, ou `offline` no adb por mais de 2 minutos | `desligar` e depois `ponte-adb-servidor emulador ligar <nome-do-avd> frio` (liga sem o snapshot do Quick Boot) |
 
 - Erro `não liberou o agente para ligar emuladores`: não insista. Peça à pessoa para abrir o emulador, ou para liberar.
 - Erro `versão sem suporte a emulador`: peça à pessoa para baixar o `ponte-adb.exe` novo.

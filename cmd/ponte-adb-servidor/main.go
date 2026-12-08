@@ -88,7 +88,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] codigo              mostra o código de conexão\n")
 		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] novo-codigo         troca o segredo; quem usava o antigo é desconectado\n")
 		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador listar     aparelhos virtuais do PC e os ligados\n")
-		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador ligar <avd>\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador ligar <avd> [frio]   frio: sem Quick Boot (tela preta, offline)\n")
 		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador desligar <serial>\n")
 		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor versao\n\n")
 		flag.PrintDefaults()
@@ -292,8 +292,10 @@ func comandoEmulador(local string, args []string) int {
 		pedido = "listar"
 	case len(args) == 2 && (args[0] == "ligar" || args[0] == "desligar"):
 		pedido = args[0] + ":" + args[1]
+	case len(args) == 3 && args[0] == "ligar" && args[2] == "frio":
+		pedido = "ligar:" + args[1] + ":frio"
 	default:
-		fmt.Fprintln(os.Stderr, "uso: ponte-adb-servidor emulador listar | ligar <avd> | desligar <serial>")
+		fmt.Fprintln(os.Stderr, "uso: ponte-adb-servidor emulador listar | ligar <avd> [frio] | desligar <serial>")
 		return 2
 	}
 	c, err := net.DialTimeout("tcp", local, 5*time.Second)
