@@ -140,7 +140,11 @@ if (Test-Path $exe) {
     if (Confirmar "Baixar a versão mais recente do ponte-adb.exe para $Pasta?") {
         try {
             $base = "https://github.com/$Repo/releases/latest/download"
-            $somas = (Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -UseBasicParsing).Content
+            # baixa para arquivo: o GitHub serve como binário e o .Content viria em bytes
+            $arqSomas = Join-Path $env:TEMP "ponte-adb-SHA256SUMS.txt"
+            Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $arqSomas -UseBasicParsing
+            $somas = Get-Content $arqSomas -Raw
+            Remove-Item $arqSomas -Force
             $linha = ($somas -split "`n") | Where-Object { $_ -match '\s\*?ponte-adb\.exe\s*$' } | Select-Object -First 1
             if (-not $linha) { throw "SHA256SUMS.txt da release não tem o ponte-adb.exe" }
             Baixar-Verificado "$base/ponte-adb.exe" $exe (($linha -split '\s+')[0])
