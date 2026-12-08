@@ -23,20 +23,40 @@ import (
 
 const adbLocal = "127.0.0.1:5037"
 
+// config é o que fica salvo em %AppData%\ponte-adb\config.json.
 type config struct {
-	Codigo string `json:"codigo"`
+	Codigo           string `json:"codigo"`
+	PermitirEmulador bool   `json:"permitirEmulador,omitempty"`
 }
 
 func main() {
 	defer pausarSeErro()
 
 	cfgPath := caminhoConfig()
-	novo := len(os.Args) > 1 && (os.Args[1] == "--novo-codigo" || os.Args[1] == "/novo-codigo")
-	if len(os.Args) > 1 && !novo && strings.HasPrefix(os.Args[1], "PONTE-") {
-		salvarCodigo(cfgPath, os.Args[1])
+	cfg := lerConfig(cfgPath)
+	novo := false
+	for _, a := range os.Args[1:] {
+		switch strings.TrimLeft(a, "-/") {
+		case "novo-codigo":
+			novo = true
+		case "permitir-emulador":
+			cfg.PermitirEmulador = true
+			gravarConfig(cfgPath, cfg)
+			fmt.Println("O agente de IA agora pode ligar e desligar emuladores deste computador.")
+		case "bloquear-emulador":
+			cfg.PermitirEmulador = false
+			gravarConfig(cfgPath, cfg)
+			fmt.Println("O agente de IA não pode mais ligar nem desligar emuladores deste computador.")
+		default:
+			if strings.HasPrefix(a, "PONTE-") {
+				fmt.Println("Não passe o código na linha de comando: cole quando o programa pedir.")
+			} else {
+				fmt.Printf("Opção desconhecida: %s (use --novo-codigo, --permitir-emulador ou --bloquear-emulador)\n", a)
+			}
+		}
 	}
 
-	codigo, err := carregarCodigo(cfgPath)
+	codigo, err := ponte.LerCodigo(cfg.Codigo)
 	if err != nil || novo {
 		codigo = pedirCodigo(cfgPath)
 	}
@@ -53,15 +73,20 @@ func main() {
 		falhar("não foi possível iniciar o adb: " + err.Error())
 	}
 	versao := ponte.VersaoDaSaida(saida(adb, "version"))
+	if lerConfig(cfgPath).PermitirEmulador {
+		fmt.Println("O agente pode ligar e desligar emuladores (para impedir: ponte-adb.exe --bloquear-emulador).")
+	}
 
 	espera := 2 * time.Second
 	for {
-		conectado, err := sessao(codigo, adb, versao)
+		conectado, err := sessao(codigo, adb, versao, cfgPath)
 		if err != nil {
 			var recusa recusado
 			if errors.As(err, &recusa) {
 				fmt.Printf("\nO servidor recusou: %s\n", recusa.Error())
-				_ = os.Remove(cfgPath)
+				c := lerConfig(cfgPath)
+				c.Codigo = ""
+				gravarConfig(cfgPath, c)
 				codigo = pedirCodigo(cfgPath)
 				continue
 			}
@@ -80,7 +105,7 @@ type recusado string
 func (r recusado) Error() string { return string(r) }
 
 // sessao conecta, atende o servidor até a conexão cair e diz se chegou a conectar.
-func sessao(codigo ponte.Codigo, adb, versao string) (bool, error) {
+func sessao(codigo ponte.Codigo, adb, versao, cfgPath string) (bool, error) {
 	d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	raw, err := d.Dial("tcp", codigo.Endereco)
 	if err != nil {
@@ -100,7 +125,7 @@ func sessao(codigo ponte.Codigo, adb, versao string) (bool, error) {
 	}
 	if !resp.OK {
 		_ = c.Close()
-		return false, recusado(resp.Mensagem)
+		return false, recusado(ponte.Limpar(resp.Mensagem, 200))
 	}
 	_ = c.SetDeadline(time.Time{})
 
@@ -122,18 +147,49 @@ func sessao(codigo ponte.Codigo, adb, versao string) (bool, error) {
 			fmt.Printf("%s  conexão com o servidor caiu.\n", hora())
 			return true, nil
 		}
-		go func() {
-			a, err := net.DialTimeout("tcp", adbLocal, 5*time.Second)
-			if err != nil {
-				_ = exec.Command(adb, "start-server").Run()
-				if a, err = net.DialTimeout("tcp", adbLocal, 5*time.Second); err != nil {
-					_ = st.Close()
-					return
-				}
-			}
-			ponte.Encanar(st, a)
-		}()
+		go atender(st, adb, cfgPath)
 	}
+}
+
+// atender confere o primeiro pedido do servidor e o passa ao adb deste PC, ou
+// atende ele mesmo os pedidos de emulador.
+func atender(st net.Conn, adb, cfgPath string) {
+	_ = st.SetReadDeadline(time.Now().Add(30 * time.Second))
+	bruto, pedido, err := ponte.LerPedidoADB(st)
+	if err != nil {
+		_ = st.Close()
+		return
+	}
+	_ = st.SetReadDeadline(time.Time{})
+
+	if motivo := ponte.PedidoBloqueado(pedido); motivo != "" {
+		fmt.Printf("%s  pedido recusado (%s): %s\n", hora(), ponte.Limpar(pedido, 80), motivo)
+		_, _ = st.Write(ponte.RespostaADB(false, motivo))
+		_ = st.Close()
+		return
+	}
+	if strings.HasPrefix(pedido, ponte.PrefixoEmulador) {
+		ok, msg := emulador(adb, strings.TrimPrefix(pedido, ponte.PrefixoEmulador), lerConfig(cfgPath).PermitirEmulador)
+		_, _ = st.Write(ponte.RespostaADB(ok, msg))
+		_ = st.Close()
+		return
+	}
+
+	a, err := net.DialTimeout("tcp", adbLocal, 5*time.Second)
+	if err != nil {
+		_ = exec.Command(adb, "start-server").Run()
+		if a, err = net.DialTimeout("tcp", adbLocal, 5*time.Second); err != nil {
+			_, _ = st.Write(ponte.RespostaADB(false, "o adb do PC não está respondendo"))
+			_ = st.Close()
+			return
+		}
+	}
+	if _, err := a.Write(bruto); err != nil {
+		_ = a.Close()
+		_ = st.Close()
+		return
+	}
+	ponte.Encanar(st, a)
 }
 
 func mostrarAparelhos(s *yamux.Session, adb string) {
@@ -193,19 +249,8 @@ func acharADB() (string, error) {
 		nome = "adb.exe"
 	}
 	var candidatos []string
-	for _, v := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
-		if d := os.Getenv(v); d != "" {
-			candidatos = append(candidatos, filepath.Join(d, "platform-tools", nome))
-		}
-	}
-	if d := os.Getenv("LOCALAPPDATA"); d != "" {
-		candidatos = append(candidatos, filepath.Join(d, "Android", "Sdk", "platform-tools", nome))
-	}
-	if h, err := os.UserHomeDir(); err == nil {
-		candidatos = append(candidatos,
-			filepath.Join(h, "AppData", "Local", "Android", "Sdk", "platform-tools", nome),
-			filepath.Join(h, "Library", "Android", "sdk", "platform-tools", nome),
-			filepath.Join(h, "Android", "Sdk", "platform-tools", nome))
+	for _, d := range pastasSDK() {
+		candidatos = append(candidatos, filepath.Join(d, "platform-tools", nome))
 	}
 	for _, c := range candidatos {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
@@ -218,6 +263,26 @@ func acharADB() (string, error) {
 	return "", errors.New("não encontrei o adb. Abra o Android Studio > Settings > Languages & Frameworks > Android SDK > SDK Tools e instale o \"Android SDK Platform-Tools\"")
 }
 
+// pastasSDK são os lugares onde o Android Studio costuma pôr o SDK.
+func pastasSDK() []string {
+	var r []string
+	for _, v := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
+		if d := os.Getenv(v); d != "" {
+			r = append(r, d)
+		}
+	}
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		r = append(r, filepath.Join(d, "Android", "Sdk"))
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		r = append(r,
+			filepath.Join(h, "AppData", "Local", "Android", "Sdk"),
+			filepath.Join(h, "Library", "Android", "sdk"),
+			filepath.Join(h, "Android", "Sdk"))
+	}
+	return r
+}
+
 func caminhoConfig() string {
 	if d, err := os.UserConfigDir(); err == nil {
 		_ = os.MkdirAll(filepath.Join(d, "ponte-adb"), 0o700)
@@ -226,24 +291,21 @@ func caminhoConfig() string {
 	return "ponte-adb.json"
 }
 
-func carregarCodigo(path string) (ponte.Codigo, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ponte.Codigo{}, err
-	}
+func lerConfig(path string) config {
 	var c config
-	if err := json.Unmarshal(b, &c); err != nil {
-		return ponte.Codigo{}, err
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &c)
 	}
-	return ponte.LerCodigo(c.Codigo)
+	return c
 }
 
-func salvarCodigo(path, s string) {
-	if _, err := ponte.LerCodigo(s); err != nil {
+func gravarConfig(path string, c config) {
+	b, _ := json.Marshal(c)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return
 	}
-	b, _ := json.Marshal(config{Codigo: strings.TrimSpace(s)})
-	_ = os.WriteFile(path, b, 0o600)
+	_ = os.Rename(tmp, path)
 }
 
 func pedirCodigo(path string) ponte.Codigo {
@@ -262,7 +324,9 @@ func pedirCodigo(path string) ponte.Codigo {
 			fmt.Println("   " + err.Error())
 			continue
 		}
-		salvarCodigo(path, linha)
+		cfg := lerConfig(path)
+		cfg.Codigo = strings.TrimSpace(linha)
+		gravarConfig(path, cfg)
 		fmt.Println("   Código salvo. Nas próximas vezes é só abrir o programa.")
 		return c
 	}

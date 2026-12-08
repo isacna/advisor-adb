@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/yamux"
 )
@@ -96,12 +97,28 @@ func EscreverLinha(w io.Writer, v any) error {
 	return err
 }
 
+// TamanhoMaximoLinha limita o olá e a resposta. O servidor lê o olá antes de
+// conferir o segredo; sem limite, qualquer um esgotaria a memória dele.
+const TamanhoMaximoLinha = 16 * 1024
+
+var ErrLinhaGrande = errors.New("linha grande demais")
+
 func LerLinha(r *bufio.Reader, v any) error {
-	linha, err := r.ReadBytes('\n')
-	if err != nil {
-		return err
+	var linha []byte
+	for {
+		parte, err := r.ReadSlice('\n')
+		if len(linha)+len(parte) > TamanhoMaximoLinha {
+			return ErrLinhaGrande
+		}
+		linha = append(linha, parte...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(linha, v)
 	}
-	return json.Unmarshal(linha, v)
 }
 
 // ConfigYamux mantém a sessão viva atrás de NAT/firewall e detecta queda rápido.
@@ -148,6 +165,103 @@ func LerPedidoADB(r io.Reader) (bruto []byte, pedido string, err error) {
 		return nil, "", err
 	}
 	return append(cab, corpo...), string(corpo), nil
+}
+
+// PedidoADB monta um pedido no formato do adb: 4 dígitos hexa com o tamanho e o texto.
+func PedidoADB(pedido string) []byte {
+	return []byte(fmt.Sprintf("%04x%s", len(pedido), pedido))
+}
+
+// RespostaADB monta "OKAY" ou "FAIL" seguido do tamanho e da mensagem, como o
+// adb. A mensagem ganha "ponte: " na frente, para não ser confundida com uma do adb.
+func RespostaADB(ok bool, msg string) []byte {
+	msg = "ponte: " + msg
+	if len(msg) > 0xffff {
+		msg = msg[:0xffff]
+	}
+	status := "FAIL"
+	if ok {
+		status = "OKAY"
+	}
+	return []byte(fmt.Sprintf("%s%04x%s", status, len(msg), msg))
+}
+
+// LerRespostaADB lê o que RespostaADB escreve (e as respostas OKAY/FAIL do adb).
+func LerRespostaADB(r io.Reader) (ok bool, msg string, err error) {
+	cab := make([]byte, 4)
+	if _, err = io.ReadFull(r, cab); err != nil {
+		return false, "", err
+	}
+	status := string(cab)
+	if status != "OKAY" && status != "FAIL" {
+		return false, "", fmt.Errorf("resposta inesperada %q", status)
+	}
+	if _, err = io.ReadFull(r, cab); err != nil {
+		if status == "OKAY" && errors.Is(err, io.EOF) {
+			return true, "", nil
+		}
+		return false, "", err
+	}
+	var n int
+	if _, err = fmt.Sscanf(string(cab), "%04x", &n); err != nil {
+		return false, "", fmt.Errorf("resposta inesperada %q", cab)
+	}
+	corpo := make([]byte, n)
+	if _, err = io.ReadFull(r, corpo); err != nil {
+		return false, "", err
+	}
+	return status == "OKAY", string(corpo), nil
+}
+
+// ehPedidoHost diz se o pedido vai para o próprio servidor adb (host:, host-usb:,
+// host-local:, host-serial:…, host-transport-id:…), e não para um aparelho.
+func ehPedidoHost(pedido string) bool {
+	return strings.HasPrefix(pedido, "host:") || strings.HasPrefix(pedido, "host-")
+}
+
+// EhKill reconhece o pedido que desliga o servidor adb, com qualquer prefixo host.
+func EhKill(pedido string) bool {
+	return ehPedidoHost(pedido) && (strings.HasSuffix(pedido, ":kill") || strings.HasSuffix(pedido, ":kill-server"))
+}
+
+// PedidoBloqueado diz por que o PC recusa um pedido, ou "" se aceita. Protege o
+// PC de erros do agente, mas não é fronteira de segurança: quem controla o
+// servidor ainda tem shell nos aparelhos e "adb reverse".
+func PedidoBloqueado(pedido string) string {
+	if !ehPedidoHost(pedido) {
+		return ""
+	}
+	switch {
+	case EhKill(pedido):
+		return "a ponte não deixa desligar o adb do PC (o Android Studio usa o mesmo adb)"
+	case strings.Contains(pedido, ":connect:"), strings.Contains(pedido, ":pair:"):
+		return "a ponte não deixa o adb do PC se conectar a outros endereços da rede"
+	}
+	return ""
+}
+
+// PrefixoEmulador marca os pedidos que o ponte-adb.exe atende ele mesmo, sem
+// passar ao adb: "ponte:emulador:listar", "ponte:emulador:ligar:<avd>" e
+// "ponte:emulador:desligar:<serial>".
+const PrefixoEmulador = "ponte:emulador:"
+
+// Limpar troca caracteres de controle por "?" e corta em max caracteres, para
+// texto vindo da outra ponta não bagunçar o log.
+func Limpar(s string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n == max {
+			b.WriteString("…")
+			break
+		}
+		if unicode.IsControl(r) {
+			r = '?'
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return b.String()
 }
 
 // ClienteTLS abre TLS sobre uma conexão já feita, conferindo a impressão digital.

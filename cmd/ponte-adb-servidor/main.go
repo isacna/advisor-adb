@@ -14,6 +14,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -31,16 +33,20 @@ import (
 	"ponte-adb/internal/ponte"
 )
 
+// maxApertosPendentes limita conexões que ainda não mostraram o segredo.
+const maxApertosPendentes = 32
+
 type estado struct {
 	mu     sync.Mutex
 	sessao *yamux.Session
 	origem string
+	token  string // segredo com que a sessão atual entrou
 }
 
-func (e *estado) trocar(s *yamux.Session, origem string) {
+func (e *estado) trocar(s *yamux.Session, origem, token string) {
 	e.mu.Lock()
 	antiga := e.sessao
-	e.sessao, e.origem = s, origem
+	e.sessao, e.origem, e.token = s, origem, token
 	e.mu.Unlock()
 	if antiga != nil {
 		_ = antiga.Close()
@@ -56,6 +62,21 @@ func (e *estado) atual() *yamux.Session {
 	return e.sessao
 }
 
+// derrubarSeTokenMudou fecha a sessão que entrou com um segredo que não vale mais.
+func (e *estado) derrubarSeTokenMudou(token string) {
+	e.mu.Lock()
+	s, origem := e.sessao, e.origem
+	mudou := s != nil && !s.IsClosed() && e.token != token
+	if mudou {
+		e.sessao = nil
+	}
+	e.mu.Unlock()
+	if mudou {
+		log.Printf("código de conexão trocado: desconectado %s", origem)
+		_ = s.Close()
+	}
+}
+
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
 	dir := flag.String("dados", padraoDados(), "pasta do certificado e do segredo")
@@ -63,19 +84,37 @@ func main() {
 	anuncio := flag.String("endereco", "", "host:porta que vai no código (padrão: IP desta máquina + porta de -escuta)")
 	local := flag.String("adb-local", "127.0.0.1:5038", "onde o adb do agente se conecta (ADB_SERVER_SOCKET=tcp:...)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "uso: ponte-adb-servidor [opções]          inicia a ponte\n")
-		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] codigo   só mostra o código de conexão\n")
-		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] novo-codigo  troca o segredo (o código antigo deixa de valer)\n\n")
+		fmt.Fprintf(os.Stderr, "uso: ponte-adb-servidor [opções]                     inicia a ponte\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] codigo              mostra o código de conexão\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] novo-codigo         troca o segredo; quem usava o antigo é desconectado\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador listar     aparelhos virtuais do PC e os ligados\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador ligar <avd>\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor [opções] emulador desligar <serial>\n")
+		fmt.Fprintf(os.Stderr, "     ponte-adb-servidor versao\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	if flag.Arg(0) == "novo-codigo" {
-		_ = os.Remove(filepath.Join(*dir, "token"))
+	switch flag.Arg(0) {
+	case "", "codigo", "novo-codigo":
+	case "emulador":
+		os.Exit(comandoEmulador(*local, flag.Args()[1:]))
+	case "versao":
+		fmt.Println(versao())
+		return
+	default:
+		flag.Usage()
+		os.Exit(2)
 	}
+
 	cert, token, err := carregarOuCriar(*dir)
 	if err != nil {
 		log.Fatalf("não foi possível preparar %s: %v", *dir, err)
+	}
+	if flag.Arg(0) == "novo-codigo" {
+		if token, err = trocarToken(*dir); err != nil {
+			log.Fatalf("não foi possível trocar o segredo em %s: %v", *dir, err)
+		}
 	}
 	endereco := *anuncio
 	if endereco == "" {
@@ -88,8 +127,11 @@ func main() {
 		Certificado: ponte.ImpressaoDigital(cert.Certificate[0]),
 	}.String()
 
-	if flag.Arg(0) == "codigo" || flag.Arg(0) == "novo-codigo" {
+	if flag.Arg(0) != "" {
 		fmt.Println(codigo)
+		if flag.Arg(0) == "novo-codigo" {
+			fmt.Fprintln(os.Stderr, "O serviço passa a aceitar só este código em até 5 segundos e desconecta quem usava o antigo.")
+		}
 		return
 	}
 
@@ -105,14 +147,16 @@ func main() {
 		log.Fatalf("não foi possível escutar em %s (outro adb já está nessa porta? rode 'adb kill-server' com ADB_SERVER_SOCKET=tcp:%s): %v", *local, *local, err)
 	}
 
-	log.Printf("ponte pronta: PCs em %s, adb do agente em %s", *escuta, *local)
+	log.Printf("ponte %s pronta: PCs em %s, adb do agente em %s", versao(), *escuta, *local)
 	log.Printf("para ver o código de conexão: ponte-adb-servidor codigo")
 
-	go aceitarPCs(ln, token, versaoLocal, e)
+	go aceitarPCs(ln, *dir, versaoLocal, e)
+	go vigiarSegredo(*dir, e)
 	aceitarAgente(lnLocal, e)
 }
 
-func aceitarPCs(ln net.Listener, token, versaoLocal string, e *estado) {
+func aceitarPCs(ln net.Listener, dir, versaoLocal string, e *estado) {
+	pendentes := make(chan struct{}, maxApertosPendentes)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -120,46 +164,74 @@ func aceitarPCs(ln net.Listener, token, versaoLocal string, e *estado) {
 			time.Sleep(time.Second)
 			continue
 		}
-		go apertoDeMao(c, token, versaoLocal, e)
+		select {
+		case pendentes <- struct{}{}:
+		default:
+			_ = c.Close() // muitas conexões sem se identificar ao mesmo tempo
+			continue
+		}
+		go func() {
+			s, origem := apertoDeMao(c, dir, versaoLocal, e)
+			<-pendentes
+			if s != nil {
+				<-s.CloseChan()
+				log.Printf("PC desconectado: %s", origem)
+			}
+		}()
 	}
 }
 
-func apertoDeMao(c net.Conn, token, versaoLocal string, e *estado) {
+func apertoDeMao(c net.Conn, dir, versaoLocal string, e *estado) (*yamux.Session, string) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	r := bufio.NewReader(c)
 	var ola ponte.Ola
 	if err := ponte.LerLinha(r, &ola); err != nil {
 		_ = c.Close()
-		return
+		return nil, ""
+	}
+	token, err := lerToken(dir)
+	if err != nil {
+		log.Printf("não consegui ler o segredo em %s: %v", dir, err)
+		_ = ponte.EscreverLinha(c, ponte.Resposta{Mensagem: "o servidor está com problema; avise quem administra"})
+		_ = c.Close()
+		return nil, ""
 	}
 	if subtle.ConstantTimeCompare([]byte(ola.Token), []byte(token)) != 1 {
 		log.Printf("recusado %s: código errado ou antigo", c.RemoteAddr())
 		_ = ponte.EscreverLinha(c, ponte.Resposta{Mensagem: "código de conexão errado ou antigo: peça um novo"})
 		_ = c.Close()
-		return
+		return nil, ""
 	}
 	if err := ponte.EscreverLinha(c, ponte.Resposta{OK: true, Mensagem: "conectado"}); err != nil {
 		_ = c.Close()
-		return
+		return nil, ""
 	}
 	_ = c.SetDeadline(time.Time{})
 	if r.Buffered() > 0 {
 		_ = c.Close() // o PC não fala nada além do olá antes da sessão
-		return
+		return nil, ""
 	}
 	s, err := yamux.Server(c, ponte.ConfigYamux())
 	if err != nil {
 		_ = c.Close()
-		return
+		return nil, ""
 	}
-	origem := fmt.Sprintf("%s (%s)", ola.Computador, c.RemoteAddr())
-	e.trocar(s, origem)
-	log.Printf("PC conectado: %s, adb %s, aparelhos: %s", origem, ola.VersaoADB, lista(ola.Aparelhos))
+	origem := fmt.Sprintf("%s (%s)", ponte.Limpar(ola.Computador, 64), c.RemoteAddr())
+	e.trocar(s, origem, token)
+	log.Printf("PC conectado: %s, adb %s, aparelhos: %s", origem, ponte.Limpar(ola.VersaoADB, 40), lista(ola.Aparelhos))
 	if versaoLocal != "" && ola.VersaoADB != "" && versaoLocal != ola.VersaoADB {
-		log.Printf("aviso: adb do PC (%s) e deste servidor (%s) são de versões diferentes; se o agente não enxergar aparelhos, atualize o Platform-Tools no Android Studio", ola.VersaoADB, versaoLocal)
+		log.Printf("aviso: adb do PC (%s) e deste servidor (%s) são de versões diferentes; se o agente não enxergar aparelhos, atualize o Platform-Tools no Android Studio", ponte.Limpar(ola.VersaoADB, 40), versaoLocal)
 	}
-	<-s.CloseChan()
-	log.Printf("PC desconectado: %s", origem)
+	return s, origem
+}
+
+// vigiarSegredo desconecta o PC quando alguém roda "novo-codigo".
+func vigiarSegredo(dir string, e *estado) {
+	for range time.Tick(5 * time.Second) {
+		if token, err := lerToken(dir); err == nil {
+			e.derrubarSeTokenMudou(token)
+		}
+	}
 }
 
 func aceitarAgente(ln net.Listener, e *estado) {
@@ -183,8 +255,9 @@ func repassar(c net.Conn, e *estado) {
 	}
 	_ = c.SetReadDeadline(time.Time{})
 
-	// Nunca deixar o agente derrubar o adb do Android Studio.
-	if pedido == "host:kill" || pedido == "host:kill-server" {
+	// Nunca deixar o agente derrubar o adb do Android Studio. O PC também
+	// recusa; aqui só responde OKAY para o "adb kill-server" do agente não dar erro.
+	if ponte.EhKill(pedido) {
 		_, _ = c.Write([]byte("OKAY"))
 		_ = c.Close()
 		return
@@ -192,13 +265,13 @@ func repassar(c net.Conn, e *estado) {
 
 	s := e.atual()
 	if s == nil {
-		_, _ = c.Write(falha("nenhum PC conectado à ponte: abra o ponte-adb.exe no computador com o Android Studio"))
+		_, _ = c.Write(ponte.RespostaADB(false, "nenhum PC conectado à ponte: abra o ponte-adb.exe no computador com o Android Studio"))
 		_ = c.Close()
 		return
 	}
 	st, err := s.Open()
 	if err != nil {
-		_, _ = c.Write(falha("a conexão com o PC caiu; aguarde o ponte-adb.exe reconectar"))
+		_, _ = c.Write(ponte.RespostaADB(false, "a conexão com o PC caiu; aguarde o ponte-adb.exe reconectar"))
 		_ = c.Close()
 		return
 	}
@@ -210,15 +283,69 @@ func repassar(c net.Conn, e *estado) {
 	ponte.Encanar(c, st)
 }
 
-func falha(msg string) []byte {
-	return []byte(fmt.Sprintf("FAIL%04x%s", len(msg), msg))
+// comandoEmulador fala com o serviço pela porta do adb do agente, que repassa
+// o pedido ao ponte-adb.exe do PC.
+func comandoEmulador(local string, args []string) int {
+	var pedido string
+	switch {
+	case len(args) == 1 && args[0] == "listar":
+		pedido = "listar"
+	case len(args) == 2 && (args[0] == "ligar" || args[0] == "desligar"):
+		pedido = args[0] + ":" + args[1]
+	default:
+		fmt.Fprintln(os.Stderr, "uso: ponte-adb-servidor emulador listar | ligar <avd> | desligar <serial>")
+		return 2
+	}
+	c, err := net.DialTimeout("tcp", local, 5*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "o serviço ponte-adb-servidor não está respondendo em %s: %v\n", local, err)
+		return 1
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(60 * time.Second))
+	if _, err := c.Write(ponte.PedidoADB(ponte.PrefixoEmulador + pedido)); err != nil {
+		fmt.Fprintln(os.Stderr, "erro ao falar com o serviço:", err)
+		return 1
+	}
+	ok, msg, err := ponte.LerRespostaADB(c)
+	switch {
+	case err != nil && errors.Is(err, os.ErrDeadlineExceeded):
+		fmt.Fprintln(os.Stderr, "o PC não respondeu a tempo")
+		return 1
+	case err != nil || !strings.HasPrefix(msg, "ponte: "):
+		// Um ponte-adb.exe antigo repassa o pedido ao adb, que não o entende.
+		fmt.Fprintln(os.Stderr, "o ponte-adb.exe do PC é de uma versão sem suporte a emulador: peça para baixar a versão nova")
+		return 1
+	}
+	msg = strings.TrimPrefix(msg, "ponte: ")
+	if !ok {
+		fmt.Fprintln(os.Stderr, msg)
+		return 1
+	}
+	fmt.Println(strings.TrimRight(msg, "\n"))
+	return 0
 }
 
 func lista(a []string) string {
 	if len(a) == 0 {
 		return "nenhum"
 	}
-	return strings.Join(a, ", ")
+	var r []string
+	for i, s := range a {
+		if i == 16 {
+			r = append(r, "…")
+			break
+		}
+		r = append(r, ponte.Limpar(s, 80))
+	}
+	return strings.Join(r, ", ")
+}
+
+func versao() string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(desconhecida)"
 }
 
 // padraoDados é o mesmo para o serviço (systemd, sem HOME) e para o comando
@@ -240,10 +367,10 @@ func carregarOuCriar(dir string) (tls.Certificate, string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return tls.Certificate{}, "", err
 	}
-	certPath, chavePath, tokenPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "chave.pem"), filepath.Join(dir, "token")
+	certPath, chavePath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "chave.pem")
 
 	if _, err := os.Stat(certPath); os.IsNotExist(err) {
-		if err := gerarCertificado(certPath, chavePath); err != nil {
+		if err := gerarCertificado(dir, certPath, chavePath); err != nil {
 			return tls.Certificate{}, "", err
 		}
 	}
@@ -252,21 +379,63 @@ func carregarOuCriar(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", err
 	}
 
-	tok, err := os.ReadFile(tokenPath)
-	if err != nil || len(bytes.TrimSpace(tok)) == 0 {
-		b := make([]byte, 24)
-		if _, err := rand.Read(b); err != nil {
-			return tls.Certificate{}, "", err
-		}
-		tok = []byte(hex.EncodeToString(b))
-		if err := os.WriteFile(tokenPath, tok, 0o600); err != nil {
+	tok, err := lerToken(dir)
+	if err != nil {
+		if tok, err = trocarToken(dir); err != nil {
 			return tls.Certificate{}, "", err
 		}
 	}
-	return cert, string(bytes.TrimSpace(tok)), nil
+	return cert, tok, nil
 }
 
-func gerarCertificado(certPath, chavePath string) error {
+// lerToken só lê: o serviço nunca cria segredo enquanto roda.
+func lerToken(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "token"))
+	if err != nil {
+		return "", err
+	}
+	tok := string(bytes.TrimSpace(b))
+	if tok == "" {
+		return "", errors.New("arquivo do segredo vazio")
+	}
+	return tok, nil
+}
+
+func trocarToken(dir string) (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(b)
+	return tok, gravar(dir, "token", []byte(tok), 0o600)
+}
+
+// gravar escreve num arquivo temporário e renomeia, para o serviço nunca ler um
+// arquivo pela metade. Rodando como root, o arquivo fica com o dono da pasta
+// (o usuário do serviço), senão o serviço não conseguiria lê-lo.
+func gravar(dir, nome string, dados []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(dir, "."+nome+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(dados); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), perm); err != nil {
+		return err
+	}
+	if err := igualarDono(tmp.Name(), dir); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, nome))
+}
+
+func gerarCertificado(dir, certPath, chavePath string) error {
 	chave, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
@@ -288,10 +457,10 @@ func gerarCertificado(certPath, chavePath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(chavePath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: chaveDer}), 0o600); err != nil {
+	if err := gravar(dir, filepath.Base(chavePath), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: chaveDer}), 0o600); err != nil {
 		return err
 	}
-	return os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	return gravar(dir, filepath.Base(certPath), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
 }
 
 func ipLocal() string {
