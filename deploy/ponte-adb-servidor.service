@@ -4,10 +4,43 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Usuário próprio, sem root. Crie com scripts/requisitos-servidor.sh ou:
+#   useradd --system --no-create-home --shell /usr/sbin/nologin ponte-adb
+User=ponte-adb
+Group=ponte-adb
+StateDirectory=ponte-adb
+StateDirectoryMode=0700
+Environment=PONTE_ADB_DADOS=/var/lib/ponte-adb
 Environment=ANDROID_HOME=/opt/android-sdk
 ExecStart=/usr/local/bin/ponte-adb-servidor -escuta :7070 -adb-local 127.0.0.1:5038
 Restart=always
 RestartSec=3
+
+# Proteções: o processo só lê o sistema, só escreve em /var/lib/ponte-adb e só usa rede.
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
