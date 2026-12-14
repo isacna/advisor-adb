@@ -104,3 +104,16 @@ func TestLimpar(t *testing.T) {
 		t.Errorf("Limpar cortou errado: %q", got)
 	}
 }
+
+func TestPedidoReservado(t *testing.T) {
+	for _, p := range []string{PrefixoSubstituido + "pc", "ponte:", "ponte:outra-coisa"} {
+		if !PedidoReservado(p) {
+			t.Errorf("%q deveria ser reservado", p)
+		}
+	}
+	for _, p := range []string{PrefixoEmulador + "listar", "host:version", "shell:echo ponte:", ""} {
+		if PedidoReservado(p) {
+			t.Errorf("%q não deveria ser reservado", p)
+		}
+	}
+}

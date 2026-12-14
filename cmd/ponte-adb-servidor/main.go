@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -43,14 +44,31 @@ type estado struct {
 	token  string // segredo com que a sessão atual entrou
 }
 
-func (e *estado) trocar(s *yamux.Session, origem, token string) {
+func (e *estado) trocar(s *yamux.Session, origem, computador, token string) {
 	e.mu.Lock()
-	antiga := e.sessao
+	antiga, origemAntiga := e.sessao, e.origem
 	e.sessao, e.origem, e.token = s, origem, token
 	e.mu.Unlock()
-	if antiga != nil {
-		_ = antiga.Close()
+	if antiga != nil && !antiga.IsClosed() {
+		log.Printf("PC %s substituído por %s (mesmo código)", origemAntiga, origem)
+		go avisarSubstituido(antiga, computador)
 	}
+}
+
+// avisarSubstituido conta ao PC antigo quem tomou o lugar dele, para ele parar
+// de reconectar em vez de disputar a vaga com o novo, e então o desconecta.
+func avisarSubstituido(s *yamux.Session, computador string) {
+	defer s.Close()
+	st, err := s.Open()
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	_ = st.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := st.Write(ponte.PedidoADB(ponte.PrefixoSubstituido + ponte.Limpar(computador, 64))); err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, st) // espera o PC fechar o canal: sinal de que leu
 }
 
 func (e *estado) atual() *yamux.Session {
@@ -217,7 +235,7 @@ func apertoDeMao(c net.Conn, dir, versaoLocal string, e *estado) (*yamux.Session
 		return nil, ""
 	}
 	origem := fmt.Sprintf("%s (%s)", ponte.Limpar(ola.Computador, 64), c.RemoteAddr())
-	e.trocar(s, origem, token)
+	e.trocar(s, origem, ola.Computador, token)
 	log.Printf("PC conectado: %s, adb %s, aparelhos: %s", origem, ponte.Limpar(ola.VersaoADB, 40), lista(ola.Aparelhos))
 	if versaoLocal != "" && ola.VersaoADB != "" && versaoLocal != ola.VersaoADB {
 		log.Printf("aviso: adb do PC (%s) e deste servidor (%s) são de versões diferentes; se o agente não enxergar aparelhos, atualize o Platform-Tools no Android Studio", ponte.Limpar(ola.VersaoADB, 40), versaoLocal)
@@ -259,6 +277,11 @@ func repassar(c net.Conn, e *estado) {
 	// recusa; aqui só responde OKAY para o "adb kill-server" do agente não dar erro.
 	if ponte.EhKill(pedido) {
 		_, _ = c.Write([]byte("OKAY"))
+		_ = c.Close()
+		return
+	}
+	if ponte.PedidoReservado(pedido) {
+		_, _ = c.Write(ponte.RespostaADB(false, "pedido reservado à própria ponte"))
 		_ = c.Close()
 		return
 	}

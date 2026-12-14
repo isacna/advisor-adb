@@ -73,7 +73,8 @@ GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/ponte-adb-se
 - O PC abre a conexão (TLS 1.3) até o servidor na porta 7070. Por isso o PC não precisa abrir porta nenhuma.
 - O código de conexão traz o endereço, um segredo de 192 bits e a impressão digital do certificado do servidor.
   O PC só aceita aquele servidor, e o servidor só aceita quem tem o segredo.
-- Um PC por vez: se outro se conectar com o mesmo código, ele assume o lugar do anterior.
+- Um PC por vez: se outro se conectar com o mesmo código, ele assume o lugar do anterior, e o anterior para de
+  reconectar até a pessoa pedir.
 - O adb do agente só é atendido em `127.0.0.1`. O PC recusa pedidos para desligar o adb dele (o Android Studio usa o
   mesmo) e para conectar o adb a outros endereços da rede.
 - Ligar e desligar emuladores vem desligado e só aceita as três ações acima, com nomes conferidos na lista do

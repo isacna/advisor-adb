@@ -245,6 +245,16 @@ func PedidoBloqueado(pedido string) string {
 // "ponte:emulador:desligar:<serial>".
 const PrefixoEmulador = "ponte:emulador:"
 
+// PrefixoSubstituido é o aviso que o servidor manda ao PC antes de desconectá-lo
+// porque outro PC entrou com o mesmo código: "ponte:substituido:<computador>".
+const PrefixoSubstituido = "ponte:substituido:"
+
+// PedidoReservado diz se um pedido do agente usa um prefixo "ponte:" que só o
+// próprio servidor pode mandar ao PC.
+func PedidoReservado(pedido string) bool {
+	return strings.HasPrefix(pedido, "ponte:") && !strings.HasPrefix(pedido, PrefixoEmulador)
+}
+
 // Limpar troca caracteres de controle por "?" e corta em max caracteres, para
 // texto vindo da outra ponta não bagunçar o log.
 func Limpar(s string, max int) string {

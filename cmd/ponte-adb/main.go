@@ -34,16 +34,18 @@ func main() {
 
 	cfgPath := caminhoConfig()
 	cfg := lerConfig(cfgPath)
-	novo := false
+	novo, mudouConfig := false, false
 	for _, a := range os.Args[1:] {
 		switch strings.TrimLeft(a, "-/") {
 		case "novo-codigo":
 			novo = true
 		case "permitir-emulador":
+			mudouConfig = true
 			cfg.PermitirEmulador = true
 			gravarConfig(cfgPath, cfg)
 			fmt.Println("O agente de IA agora pode ligar e desligar emuladores deste computador.")
 		case "bloquear-emulador":
+			mudouConfig = true
 			cfg.PermitirEmulador = false
 			gravarConfig(cfgPath, cfg)
 			fmt.Println("O agente de IA não pode mais ligar nem desligar emuladores deste computador.")
@@ -54,6 +56,14 @@ func main() {
 				fmt.Printf("Opção desconhecida: %s (use --novo-codigo, --permitir-emulador ou --bloquear-emulador)\n", a)
 			}
 		}
+	}
+
+	if !unicaAberta() {
+		if mudouConfig && !novo {
+			fmt.Println("A Ponte ADB que já está aberta passa a usar essa configuração.")
+			return
+		}
+		falhar("a Ponte ADB já está aberta neste computador. Use a janela que já está aberta (veja na barra de tarefas) ou feche-a antes de abrir outra.")
 	}
 
 	codigo, err := ponte.LerCodigo(cfg.Codigo)
@@ -81,6 +91,12 @@ func main() {
 	for {
 		conectado, err := sessao(codigo, adb, versao, cfgPath)
 		if err != nil {
+			var outro substituido
+			if errors.As(err, &outro) {
+				esperarParaRetomar(string(outro))
+				espera = 2 * time.Second
+				continue
+			}
 			var recusa recusado
 			if errors.As(err, &recusa) {
 				fmt.Printf("\nO servidor recusou: %s\n", recusa.Error())
@@ -103,6 +119,29 @@ func main() {
 type recusado string
 
 func (r recusado) Error() string { return string(r) }
+
+// substituido traz o nome do computador que entrou no lugar deste.
+type substituido string
+
+func (s substituido) Error() string { return "substituído por " + string(s) }
+
+// esperarParaRetomar para de reconectar: senão este PC e o outro se derrubariam
+// sem fim. Só volta quando a pessoa pede.
+func esperarParaRetomar(computador string) {
+	quem := "Outro computador"
+	if computador != "" {
+		quem = fmt.Sprintf("O computador %q", computador)
+	}
+	if nome, _ := os.Hostname(); computador != "" && strings.EqualFold(computador, nome) {
+		quem = "Outra janela da Ponte ADB neste mesmo computador"
+	}
+	fmt.Printf("\n%s  DESCONECTADO: %s se conectou ao servidor com o mesmo código.\n", hora(), quem)
+	fmt.Println("        Só um computador usa a ponte por vez, então esta janela parou de tentar.")
+	fmt.Print("        Feche esta janela, ou aperte Enter para tomar a vez de volta.")
+	if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+		os.Exit(0)
+	}
+}
 
 // sessao conecta, atende o servidor até a conexão cair e diz se chegou a conectar.
 func sessao(codigo ponte.Codigo, adb, versao, cfgPath string) (bool, error) {
@@ -141,19 +180,25 @@ func sessao(codigo ponte.Codigo, adb, versao, cfgPath string) (bool, error) {
 	fmt.Println("        Deixe esta janela aberta. Para parar, feche a janela.")
 	go mostrarAparelhos(s, adb)
 
+	trocado := make(chan string, 1)
 	for {
 		st, err := s.Accept()
 		if err != nil {
+			select {
+			case quem := <-trocado:
+				return true, substituido(quem)
+			default:
+			}
 			fmt.Printf("%s  conexão com o servidor caiu.\n", hora())
 			return true, nil
 		}
-		go atender(st, adb, cfgPath)
+		go atender(st, s, trocado, adb, cfgPath)
 	}
 }
 
 // atender confere o primeiro pedido do servidor e o passa ao adb deste PC, ou
-// atende ele mesmo os pedidos de emulador.
-func atender(st net.Conn, adb, cfgPath string) {
+// atende ele mesmo os pedidos de emulador e o aviso de que outro PC entrou.
+func atender(st net.Conn, s *yamux.Session, trocado chan<- string, adb, cfgPath string) {
 	_ = st.SetReadDeadline(time.Now().Add(30 * time.Second))
 	bruto, pedido, err := ponte.LerPedidoADB(st)
 	if err != nil {
@@ -161,6 +206,16 @@ func atender(st net.Conn, adb, cfgPath string) {
 		return
 	}
 	_ = st.SetReadDeadline(time.Time{})
+
+	if quem, ok := strings.CutPrefix(pedido, ponte.PrefixoSubstituido); ok {
+		select {
+		case trocado <- ponte.Limpar(quem, 64):
+		default:
+		}
+		_ = st.Close()
+		_ = s.Close()
+		return
+	}
 
 	if motivo := ponte.PedidoBloqueado(pedido); motivo != "" {
 		fmt.Printf("%s  pedido recusado (%s): %s\n", hora(), ponte.Limpar(pedido, 80), motivo)

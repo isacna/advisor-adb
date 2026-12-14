@@ -153,7 +153,9 @@ Claude Code, Node 18+ (para o MCP `replicant`).
 | Emuladores do PC (se a pessoa liberou) | `ponte-adb-servidor emulador listar` / `ligar <avd> [frio]` / `desligar <serial>` |
 | Testar pela linha de comando | `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038 /opt/android-sdk/platform-tools/adb devices -l` |
 
-Um PC por vez: se outro PC se conectar com o mesmo código, ele assume o lugar do anterior.
+Um PC por vez: se outro PC se conectar com o mesmo código, ele assume o lugar do anterior. O log registra
+`PC ... substituído por ...`, e a janela do PC anterior avisa e para de reconectar até a pessoa apertar Enter.
+O `ponte-adb.exe` também não abre duas vezes no mesmo computador.
 
 ### Gerar uma release nova
 
