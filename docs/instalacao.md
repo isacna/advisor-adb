@@ -6,7 +6,8 @@ quem administra o servidor onde roda o agente de IA (Claude Code).
 ## Parte 1 — no computador com o Android Studio (Windows)
 
 Você precisa de:
-- Android Studio instalado, com o "Android SDK Platform-Tools" (já vem por padrão).
+- O adb (Android Platform-Tools). Já vem com o Android Studio; se faltar, o `ponte-adb.exe` oferece baixar do site
+  oficial do Google. Para usar só um celular ou TV box, o Android Studio não é necessário.
 - O **código de conexão**, que começa com `PONTE-`. Peça a quem administra o servidor.
 - Estar na rede da empresa ou na VPN.
 
@@ -56,7 +57,8 @@ emulador. O agente não consegue rodar nenhum outro programa no seu computador.
 
 | Mensagem na janela | O que fazer |
 |---|---|
-| `não encontrei o adb` | Android Studio → Settings → Languages & Frameworks → Android SDK → SDK Tools → marque **Android SDK Platform-Tools** → Apply. |
+| `Falta o adb` | Aperte **Enter** para o programa baixar e instalar. |
+| `não encontrei o adb` | Abra o programa de novo e aceite a instalação. Ou, no Android Studio → Settings → Languages & Frameworks → Android SDK → SDK Tools → marque **Android SDK Platform-Tools** → Apply. |
 | `servidor não respondeu: confira a rede/VPN` | Confira a VPN. No PowerShell, `Test-NetConnection <ip-do-servidor> -Port 7070` deve dar `TcpTestSucceeded : True`. Se der `False`, avise quem administra o servidor (firewall). |
 | `servidor desligado ou porta bloqueada` | O serviço do servidor está parado. Avise quem administra o servidor. |
 | `O servidor recusou: código de conexão errado ou antigo` | O código mudou. Peça o novo e cole quando o programa pedir. |

@@ -12,7 +12,7 @@ São dois executáveis, um em cada ponta, sem SSH e sem configuração de rede:
 
 | Ponta | Arquivo | O que faz |
 |---|---|---|
-| PC com Android Studio | `ponte-adb.exe` | acha o adb do Android Studio, conecta ao servidor e se reconecta sozinho |
+| PC com Android Studio | `ponte-adb.exe` | acha o adb (ou oferece instalar), conecta ao servidor e se reconecta sozinho |
 | Servidor do agente | `ponte-adb-servidor` | gera o código de conexão e entrega os aparelhos ao agente em `127.0.0.1:5038` |
 
 ## Pré-requisitos

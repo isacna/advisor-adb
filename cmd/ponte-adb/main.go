@@ -73,6 +73,9 @@ func main() {
 
 	adb, err := acharADB()
 	if err != nil {
+		adb, err = oferecerADB(err)
+	}
+	if err != nil {
 		falhar(err.Error())
 	}
 	titulo("Ponte ADB")

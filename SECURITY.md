@@ -35,6 +35,8 @@ Consequências práticas:
 - Serviço sem root (`User=ponte-adb`) e com as proteções do systemd (`ProtectSystem=strict`, `NoNewPrivileges`,
   filtro de chamadas de sistema, sem capabilities).
 - Texto vindo do PC (nome do computador, aparelhos) é limpo antes de ir para o log.
+- Instalação do adb no PC: só se ele faltar e a pessoa aceitar na janela. O endereço (HTTPS, `dl.google.com`) é fixo no
+  código e o servidor não participa. O Google não publica SHA-256 para esse endereço: a confiança é no TLS do site.
 - Ações de emulador: desligadas por padrão, nomes conferidos na lista do emulador, executadas sem shell.
 
 ## Releases

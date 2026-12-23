@@ -94,9 +94,20 @@ fi
 APT=0
 command -v apt-get >/dev/null && APT=1
 
+# O módulo zipfile do python3 não guarda a permissão de execução: quem chama ajusta.
+extrair_zip() {
+	if command -v unzip >/dev/null; then
+		unzip -q "$1" -d "$2"
+	else
+		python3 -m zipfile -e "$1" "$2"
+	fi
+}
+
 # 1. Ferramentas básicas
 for f in curl unzip sha256sum ss; do
-	if command -v "$f" >/dev/null; then
+	if [ "$f" = unzip ] && ! command -v unzip >/dev/null && command -v python3 >/dev/null; then
+		ok "$f" "não instalado; o python3 extrai no lugar dele"
+	elif command -v "$f" >/dev/null; then
 		ok "$f" "$(command -v "$f")"
 	else
 		falta "$f" "não instalado"
@@ -119,7 +130,8 @@ else
 		mkdir -p "$ANDROID_HOME_ALVO" &&
 			curl -fsSL https://dl.google.com/android/repository/platform-tools-latest-linux.zip -o "$TEMP/pt.zip" &&
 			rm -rf "$ANDROID_HOME_ALVO/platform-tools" &&
-			unzip -q "$TEMP/pt.zip" -d "$ANDROID_HOME_ALVO" &&
+			extrair_zip "$TEMP/pt.zip" "$ANDROID_HOME_ALVO" &&
+			chmod 755 "$ANDROID_HOME_ALVO/platform-tools/adb" &&
 			chmod -R a+rX "$ANDROID_HOME_ALVO" &&
 			resolvido "adb"
 	fi
