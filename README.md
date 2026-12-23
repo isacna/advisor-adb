@@ -1,6 +1,6 @@
 # Ponte ADB
 
-Leva os emuladores e celulares do computador com o Android Studio até o servidor onde roda o agente de IA
+Leva os emuladores, celulares e TV boxes que um computador alcança até o servidor onde roda o agente de IA
 (Claude Code com o MCP `replicant`). Com ela, o agente lê o logcat, tira prints, toca na tela, instala e abre o app e,
 se a pessoa liberar, liga e desliga emuladores.
 
@@ -8,11 +8,28 @@ se a pessoa liberar, liga e desliga emuladores.
 - **Usar o aparelho (agentes de IA):** [docs/runbook-agente.md](docs/runbook-agente.md)
 - **Segurança:** [SECURITY.md](SECURITY.md)
 
+## Casos de uso
+
+| Situação | Como fica |
+|---|---|
+| **Desenvolver com o Android Studio** | o agente, no servidor, usa o emulador ou o celular USB do seu PC |
+| **Ligar duas redes** | o aparelho (TV box, por exemplo) está numa rede que o servidor não alcança; um PC que alcança as duas serve de ponte |
+
+```
+TV box (rede A) ── adb por Wi-Fi/cabo ── PC com ponte-adb.exe ══TLS══ servidor do agente (rede B)
+```
+
+No segundo caso não é preciso Android Studio, rota nova nem VPN entre as redes. A ponte só
+leva o adb, mas o shell do aparelho alcança a rede em que ele está: veja [SECURITY.md](SECURITY.md). Passo a passo:
+[Aparelho em outra rede](docs/instalacao.md#aparelho-em-outra-rede-tv-box-celular-por-wi-fi).
+
+## As duas pontas
+
 São dois executáveis, um em cada ponta, sem SSH e sem configuração de rede:
 
 | Ponta | Arquivo | O que faz |
 |---|---|---|
-| PC com Android Studio | `ponte-adb.exe` | acha o adb (ou oferece instalar), conecta ao servidor e se reconecta sozinho |
+| PC que alcança o aparelho | `ponte-adb.exe` | acha o adb (ou oferece instalar), conecta ao servidor e se reconecta sozinho |
 | Servidor do agente | `ponte-adb-servidor` | gera o código de conexão e entrega os aparelhos ao agente em `127.0.0.1:5038` |
 
 ## Pré-requisitos
@@ -32,6 +49,7 @@ sudo ./scripts/requisitos-servidor.sh
 ## Uso no PC (quem desenvolve)
 
 1. Abra o emulador no Android Studio (Device Manager), ou ligue o celular no USB com a depuração USB ativa.
+   TV box ou celular pela rede: `adb connect <ip-do-aparelho>:<porta>`.
 2. Dê dois cliques no `ponte-adb.exe`.
 3. Na primeira vez, cole o código de conexão (começa com `PONTE-`) e aperte Enter. Ele fica salvo.
 4. Deixe a janela aberta. Ela mostra `CONECTADO` e a lista de aparelhos. Para parar, feche a janela.

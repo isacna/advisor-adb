@@ -6,10 +6,10 @@ Leia inteiro antes da primeira ação.
 ## Como a ponte funciona
 
 ```
-Agente (MCP replicant) ── adb em 127.0.0.1:5038 ── ponte-adb-servidor ══TLS══ ponte-adb.exe ── adb do PC ── emulador/celular
+Agente (MCP replicant) ── adb em 127.0.0.1:5038 ── ponte-adb-servidor ══TLS══ ponte-adb.exe ── adb do PC ── emulador/celular/TV box
 ```
 
-- O aparelho fica no **computador de uma pessoa**, não no servidor. Tudo o que você faz acontece na tela dela, ao vivo.
+- O aparelho fica no **computador de uma pessoa**, ou na rede dela, não no servidor. Tudo o que você faz acontece na tela dela, ao vivo.
 - Use as ferramentas do MCP `replicant` (`adb-device`, `adb-logcat`, `adb-app`, `adb-shell`, `ui-query`, `ui-action`,
   `ui-capture`). Não chame `adb`, `gradle` nem `emulator` pelo shell, a menos que o MCP não esteja disponível. Nesse
   caso, use sempre `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`.
@@ -21,6 +21,7 @@ Agente (MCP replicant) ── adb em 127.0.0.1:5038 ── ponte-adb-servidor �
    - **Há aparelhos:** siga para o passo 2.
    - **Lista vazia:** o PC está conectado, mas sem aparelho. Tente ligar um emulador (seção 1a). Se não estiver
      liberado, peça à pessoa: "abra um emulador no Android Studio (Device Manager → ▶) ou ligue o celular no USB".
+     Se for um TV box ou celular pela rede, veja o passo 4.
    - **Erro `nenhum PC conectado à ponte`:** peça à pessoa: "abra o `ponte-adb.exe` no seu computador e espere aparecer
      CONECTADO".
    - **Erro de conexão recusada em `127.0.0.1:5038`:** o serviço do servidor está parado. Se tiver acesso ao servidor,
@@ -28,6 +29,10 @@ Agente (MCP replicant) ── adb em 127.0.0.1:5038 ── ponte-adb-servidor �
 2. Mais de um aparelho: `adb-device` com `operation: "select"` e o `deviceId` que a pessoa indicar. Nunca escolha por
    conta própria um celular físico quando houver emulador, sem perguntar.
 3. Se a lista mostrar `(aceite a depuração na tela do celular)`, peça à pessoa para tocar em **Permitir** no celular.
+4. Aparelho com nome `<ip>:<porta>` (TV box ou celular pela rede): está em outra rede, e só o PC da pessoa o alcança.
+   Use esse nome como `deviceId`; não tente acessar o IP direto do servidor. Se ele sumir ou ficar `offline`, a porta
+   pode ter mudado: peça à pessoa para ver a porta na tela de depuração sem fio e rodar **no PC**
+   `adb connect <ip-do-aparelho>:<porta>`.
 
 ## 1a. Ligar e desligar emuladores
 

@@ -1,6 +1,6 @@
 # Ponte ADB
 
-Leva o adb de um PC com Android Studio até o servidor do agente (MCP `replicant` em `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`).
+Leva o adb de um PC (emulador, celular no USB ou aparelho de outra rede, como TV box) até o servidor do agente (MCP `replicant` em `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`).
 
 - **Para usar um aparelho ou ler logs:** siga `docs/runbook-agente.md`.
 - **Instalação e operação:** `docs/instalacao.md`. Pré-requisitos: `scripts/requisitos-pc.ps1` e

@@ -21,6 +21,9 @@ Consequências práticas:
 - **Use um servidor de um dono só.** Como a porta `127.0.0.1:5038` não tem senha (o protocolo do adb não tem), qualquer
   conta local do servidor controla os aparelhos do PC conectado.
 - **Prefira emulador a celular pessoal.** Num celular físico o agente tem os mesmos poderes de um `adb` no USB.
+- **Ligar duas redes abre um caminho entre elas.** A ponte não roteia tráfego, mas quem controla o servidor tem shell no
+  aparelho e, por ele, alcança o que o aparelho alcança na rede dele. Confirme que a política da rede permite esse uso e
+  feche a ponte quando não precisar dela.
 - **O que vem do aparelho não é confiável para o agente.** Quem tem o código pode conectar um aparelho falso; telas,
   logs e textos de apps podem tentar dar instruções ao agente (prompt injection).
 - **Os filtros do PC não são uma fronteira de segurança.** O `ponte-adb.exe` recusa `kill`, `connect` e `pair` para

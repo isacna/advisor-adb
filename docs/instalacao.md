@@ -1,9 +1,9 @@
 # Instalação (para pessoas)
 
-São duas partes. Quem desenvolve no Android Studio só precisa da **Parte 1**. A **Parte 2** é feita uma vez, por
+São duas partes. Quem tem o aparelho (no Android Studio, no USB ou na rede) só precisa da **Parte 1**. A **Parte 2** é feita uma vez, por
 quem administra o servidor onde roda o agente de IA (Claude Code).
 
-## Parte 1 — no computador com o Android Studio (Windows)
+## Parte 1 — no computador que alcança o aparelho (Windows)
 
 Você precisa de:
 - O adb (Android Platform-Tools). Já vem com o Android Studio; se faltar, o `ponte-adb.exe` oferece baixar do site
@@ -27,7 +27,8 @@ oferece instalar ou baixar e **pergunta antes**. Para testar a rede antes de ter
 1. Baixe o `ponte-adb.exe` na página de releases do repositório (o arquivo mais recente).
 2. Salve num lugar fixo, por exemplo `Documentos\ponte-adb.exe`.
 3. Abra um emulador no Android Studio (**Device Manager → ▶**) ou ligue o celular no USB com a
-   **depuração USB** ativada (Opções do desenvolvedor).
+   **depuração USB** ativada (Opções do desenvolvedor). Para TV box ou celular pela rede, veja
+   [Aparelho em outra rede](#aparelho-em-outra-rede-tv-box-celular-por-wi-fi).
 4. Dê dois cliques no `ponte-adb.exe`.
    - Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**.
      O aviso aparece porque o arquivo não é assinado.
@@ -40,6 +41,31 @@ oferece instalar ou baixar e **pergunta antes**. Para testar a rede antes de ter
    ```
 
 7. **Deixe a janela aberta** enquanto quiser que o agente use o aparelho. Para desligar, feche a janela.
+
+### Aparelho em outra rede (TV box, celular por Wi-Fi)
+
+Use quando o servidor não alcança o aparelho, mas o seu computador alcança os dois. O computador vira a ponte entre as
+duas redes, e o Android Studio não é necessário.
+
+1. No aparelho, ative as **Opções do desenvolvedor** e a **Depuração sem fio** (ou "Depuração pela rede"). Anote o
+   endereço e a porta que ele mostra.
+2. Abra o `ponte-adb.exe` uma vez. Se faltar o adb, aceite a instalação.
+3. Em outro PowerShell, conecte o aparelho. Se o adb estiver em outra pasta, use o caminho que a janela da ponte mostra
+   em `adb:`:
+
+   ```powershell
+   $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+   & $adb connect <ip-do-aparelho>:<porta>
+   ```
+
+   Se o aparelho pedir autorização, toque em **Permitir**. Se a conexão falhar e ele tiver a opção **Parear com
+   código**, rode antes `& $adb pair <ip-do-aparelho>:<porta-de-pareamento>`. Essa porta é diferente da de conexão.
+4. A janela da ponte deve mostrar `Aparelhos: <ip-do-aparelho>:<porta>` em alguns segundos.
+
+A porta da depuração sem fio **pode mudar** quando o aparelho reinicia. Se ele sumir da lista, veja a porta nova na tela
+dele e repita o `connect`. Só dá para fazer isso no computador: a ponte recusa `connect` e `pair` vindos do servidor.
+
+> Desligue a depuração pela rede quando não estiver usando, e só a ative em redes de confiança.
 
 ### Deixar o agente ligar emuladores (opcional)
 
@@ -63,7 +89,7 @@ emulador. O agente não consegue rodar nenhum outro programa no seu computador.
 | `servidor desligado ou porta bloqueada` | O serviço do servidor está parado. Avise quem administra o servidor. |
 | `O servidor recusou: código de conexão errado ou antigo` | O código mudou. Peça o novo e cole quando o programa pedir. |
 | `o servidor não confere com o código` | O servidor foi reinstalado. Peça um código novo e rode `ponte-adb.exe --novo-codigo`. |
-| `Nenhum aparelho` | Abra um emulador ou ligue o celular no USB. |
+| `Nenhum aparelho` | Abra um emulador ou ligue o celular no USB. Aparelho pela rede: repita o `adb connect`, pois a porta pode ter mudado. |
 | `(aceite a depuração na tela do celular)` | Desbloqueie o celular e toque em **Permitir** no aviso de depuração USB. |
 | Emulador abre com a **tela preta** e não sai disso | O snapshot do Quick Boot estragou. Feche o emulador e, no Android Studio, Device Manager → ⋮ → **Cold Boot Now**. |
 | `o agente pediu para mexer no emulador, mas isso não está liberado` | Só libere se quiser: `ponte-adb.exe --permitir-emulador`. |
